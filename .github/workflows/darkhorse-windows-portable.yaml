@@ -1,17 +1,47 @@
-name: DarkHorse Windows x64 portable
+name: Dark Horse Windows x64 portable
 on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: dark-horse-portable-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
+  prepare:
+    if: github.ref == 'refs/heads/dark-horse-windows-x64' && github.repository == 'DarkHorse01/FlClash'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply the reviewed rebranding patch on this branch only
+        id: source
+        shell: bash
+        run: |
+          if [[ -f dark-horse-source.patch ]]; then
+            echo '5886aa67e31b4bf335c64f332f7269ea24b1d3d5aa48b69b49a3ec18924cd082  dark-horse-source.patch' | sha256sum -c -
+            git apply --check --index dark-horse-source.patch
+            git apply --index dark-horse-source.patch
+            git rm -- dark-horse-source.patch
+            git diff --cached --check
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Rebrand Windows portable client as Dark Horse'
+            git push origin HEAD:refs/heads/dark-horse-windows-x64
+          fi
+          test -f tool/ci/verify_windows_portable.py
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   portable:
+    needs: prepare
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 65
     steps:
       - name: Enable Git long paths
         run: git config --global core.longpaths true
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
           submodules: recursive
           persist-credentials: false
       - uses: subosito/flutter-action@v2
@@ -34,25 +64,22 @@ jobs:
           bundle=concord/assets/ca-certificates.crt
           curl -fsSL --retry 3 -o "$bundle" https://curl.se/ca/cacert-2026-09-25.pem
           echo "a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505  $bundle" | sha256sum -c -
-      - name: Customize the window title only
-        shell: pwsh
-        run: |
-          $path = 'windows/runner/main.cpp'
-          $source = Get-Content -Raw $path
-          $original = 'window.Create(L"FlClash", origin, size)'
-          if (-not $source.Contains($original)) { throw 'Upstream window title expression changed' }
-          $updated = $source.Replace($original, 'window.Create(L"DarkHorse (FlClash)", origin, size)')
-          [IO.File]::WriteAllText((Resolve-Path $path).Path, $updated)
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
       - name: Build Windows x64 portable ZIP
         shell: pwsh
         run: |
           flutter pub get
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dart tool/package.dart windows --targets zip --env stable -v
+          dart tool/package.dart windows --arch amd64 --targets zip --env stable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Get-ChildItem dist -File -Filter '*.zip')) { throw 'No portable ZIP was produced' }
-      - uses: actions/upload-artifact@v4
+      - name: Verify and sanitize the portable archive
+        env:
+          BUILD_REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: python tool/ci/verify_windows_portable.py dist
+      - uses: actions/upload-artifact@v7
         with:
-          name: DarkHorse-FlClash-Windows-x64-portable
-          path: dist/*.zip
+          path: dist/Dark-Horse-Windows-x64-portable.zip
+          archive: false
           if-no-files-found: error
