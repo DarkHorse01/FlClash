@@ -15,6 +15,9 @@ import 'system.dart';
 /// Core socket only under a directory of this name.
 const appName = 'FlClash';
 
+/// Visible brand, independent of the upstream protocol and storage IDs.
+const appDisplayName = 'Dark Horse';
+
 /// The status card's glow while su is granted stays off until the card shows
 /// something that needs root again.
 const suAccessGlowShown = false;
