@@ -1,0 +1,58 @@
+name: DarkHorse Windows x64 portable
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Enable Git long paths
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: master
+          flutter-version: '3.50.2'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Install NASM
+        shell: bash
+        run: |
+          choco install nasm --no-progress -y
+          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+      - name: Fetch pinned CA bundle
+        shell: bash
+        run: |
+          bundle=concord/assets/ca-certificates.crt
+          curl -fsSL --retry 3 -o "$bundle" https://curl.se/ca/cacert-2026-09-25.pem
+          echo "a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505  $bundle" | sha256sum -c -
+      - name: Customize the window title only
+        shell: pwsh
+        run: |
+          $path = 'windows/runner/main.cpp'
+          $source = Get-Content -Raw $path
+          $original = 'window.Create(L"FlClash", origin, size)'
+          if (-not $source.Contains($original)) { throw 'Upstream window title expression changed' }
+          $updated = $source.Replace($original, 'window.Create(L"DarkHorse (FlClash)", origin, size)')
+          [IO.File]::WriteAllText((Resolve-Path $path).Path, $updated)
+      - name: Build Windows x64 portable ZIP
+        shell: pwsh
+        run: |
+          flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dart tool/package.dart windows --targets zip --env stable -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Get-ChildItem dist -File -Filter '*.zip')) { throw 'No portable ZIP was produced' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DarkHorse-FlClash-Windows-x64-portable
+          path: dist/*.zip
+          if-no-files-found: error
